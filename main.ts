@@ -262,7 +262,7 @@ const getP1H = (tw: number, fl: number, sl: number) => {
 };
 
 const epA = new Uint8Array(12), epB = new Uint8Array(12);
-const leftStack: Cubie[] = Array.from({ length: 6 }, () => idCube());
+const leftStack: Cubie[] = Array.from({ length: 7 }, () => idCube());
 const leafCube = idCube();
 
 function solveCube(rootCube: Cubie): number[] {
@@ -293,15 +293,13 @@ function solveCube(rootCube: Cubie): number[] {
     return false;
   }
 
-  function runTwoPhase(c: Cubie, axis: number, isInv: boolean, d3: number, maxP1: number, maxH0: number, nodeBudget: number) {
-    const t0 = getTwist(c.co), f0 = getFlip(c.eo), s0 = getSlice(c.ep);
-    const h0 = getP1H(t0, f0, s0);
-    if (h0 > maxH0) return;
+  function runTwoPhase(c: Cubie, t0: number, f0: number, s0: number, h0: number, axis: number, isInv: boolean, d3: number, maxP1: number, nodeBudget: number) {
     let effMaxP1 = maxP1, effBudget = nodeBudget;
-    if (d3 === 4 && h0 === 8) { effMaxP1 = 9; effBudget = 120; }
-    else if (d3 === 4 && h0 === 7) { effMaxP1 = 9; effBudget = 1000; }
+    if (d3 === 5 && h0 === 7) { effMaxP1 = 8; effBudget = 400; }
+    else if (d3 === 4 && h0 === 8) { effMaxP1 = 9; effBudget = 160; }
+    else if (d3 === 4 && h0 === 7) { effMaxP1 = 9; effBudget = 1300; }
     else if (d3 === 3 && h0 === 9) { effMaxP1 = 9; effBudget = 50; }
-    else if (d3 === 3 && h0 === 8) { effMaxP1 = 10; effBudget = 1000; }
+    else if (d3 === 3 && h0 === 8) { effMaxP1 = 10; effBudget = 1200; }
     const capP1 = Math.min(effMaxP1, bestLen - 1 - d3);
     if (h0 > capP1) return;
     const cp0 = getPerm(c.cp, 0, 8);
@@ -384,30 +382,6 @@ function solveCube(rootCube: Cubie): number[] {
     }
   }
 
-  function dfsLeft(baseCube: Cubie, depth: number, targetD3: number, lastFace: number, axis: number, isInv: boolean, maxP1: number, maxH0: number, budget: number) {
-    if (depth === targetD3) {
-      if (targetD3 === 0) runTwoPhase(baseCube, axis, isInv, 0, maxP1, maxH0, budget);
-      else { mulInto(leftStack[depth], baseCube, leafCube); runTwoPhase(leafCube, axis, isInv, targetD3, maxP1, maxH0, budget); }
-      return;
-    }
-    const prev = leftStack[depth], next = leftStack[depth + 1];
-    if (depth === 0) {
-      for (let i = 0; i < 8; i++) {
-        const m = NON_G1[i]; p3Moves[0] = m;
-        const mv = MOVES[m]; next.cp.set(mv.cp); next.co.set(mv.co); next.ep.set(mv.ep); next.eo.set(mv.eo);
-        dfsLeft(baseCube, 1, targetD3, (m / 3) | 0, axis, isInv, maxP1, maxH0, budget);
-      }
-    } else {
-      for (let m = 0; m < 18; m++) {
-        const f = (m / 3) | 0;
-        if (f === lastFace || (lastFace >= 3 && f === lastFace - 3)) continue;
-        p3Moves[depth] = m;
-        mulInto(prev, MOVES[m], next);
-        dfsLeft(baseCube, depth + 1, targetD3, f, axis, isInv, maxP1, maxH0, budget);
-      }
-    }
-  }
-
   const views: { c: Cubie; axis: number; isInv: boolean }[] = [];
   let cur = rootCube;
   for (let axis = 0; axis < 3; axis++) {
@@ -416,16 +390,66 @@ function solveCube(rootCube: Cubie): number[] {
     if (axis < 2) cur = mul(mul(SYM_URF3, cur), SYM_URF3_INV);
   }
 
+  function evalAllViews(p3: Cubie, targetD3: number, maxP1: number, maxH0: number, budget: number) {
+    const aco = p3.co, aep = p3.ep, aeo = p3.eo, acp = p3.cp;
+    for (let vi = 0; vi < 6; vi++) {
+      const v = views[vi], b = v.c;
+      if (targetD3 === 0) {
+        const t0 = getTwist(b.co), f0 = getFlip(b.eo), s0 = getSlice(b.ep), h0 = getP1H(t0, f0, s0);
+        if (h0 <= maxH0) runTwoPhase(b, t0, f0, s0, h0, v.axis, v.isInv, 0, maxP1, budget);
+      } else {
+        const bcp = b.cp, bco = b.co, bep = b.ep, beo = b.eo;
+        let t0 = 0, f0 = 0, s0 = 0, x = 0;
+        for (let i = 0; i < 7; i++) { const t = aco[bcp[i]] + bco[i]; t0 = t0 * 3 + (t >= 3 ? t - 3 : t); }
+        for (let i = 0; i < 11; i++) f0 = (f0 << 1) | (aeo[bep[i]] ^ beo[i]);
+        for (let j = 11; j >= 0; j--) if (aep[bep[j]] >= 8) { s0 += CNK[(11 - j) * 5 + x + 1]; x++; }
+        const h0 = getP1H(t0, f0, s0);
+        if (h0 <= maxH0 && h0 <= bestLen - 1 - targetD3) {
+          for (let i = 0; i < 8; i++) { const f = bcp[i]; leafCube.cp[i] = acp[f]; const t = aco[f] + bco[i]; leafCube.co[i] = t >= 3 ? t - 3 : t; }
+          for (let i = 0; i < 12; i++) { const f = bep[i]; leafCube.ep[i] = aep[f]; leafCube.eo[i] = aeo[f] ^ beo[i]; }
+          runTwoPhase(leafCube, t0, f0, s0, h0, v.axis, v.isInv, targetD3, maxP1, budget);
+        }
+      }
+      if (bestLen <= 15) return;
+    }
+  }
+
+  function dfsLeft(depth: number, targetD3: number, lastFace: number, maxP1: number, maxH0: number, budget: number) {
+    if (bestLen <= 15) return;
+    if (depth === targetD3) {
+      evalAllViews(leftStack[depth], targetD3, maxP1, maxH0, budget);
+      return;
+    }
+    const prev = leftStack[depth], next = leftStack[depth + 1];
+    if (depth === 0) {
+      for (let i = 0; i < 8; i++) {
+        const m = NON_G1[i]; p3Moves[0] = m;
+        const mv = MOVES[m]; next.cp.set(mv.cp); next.co.set(mv.co); next.ep.set(mv.ep); next.eo.set(mv.eo);
+        dfsLeft(1, targetD3, (m / 3) | 0, maxP1, maxH0, budget);
+      }
+    } else {
+      for (let m = 0; m < 18; m++) {
+        const f = (m / 3) | 0;
+        if (f === lastFace || (lastFace >= 3 && f === lastFace - 3)) continue;
+        p3Moves[depth] = m;
+        mulInto(prev, MOVES[m], next);
+        dfsLeft(depth + 1, targetD3, f, maxP1, maxH0, budget);
+      }
+    }
+  }
+
   const schedule: [number, number, number, number][] = [
     [0, 13, 13, 200000],
-    [1, 12, 12, 35000],
+    [1, 12, 12, 32000],
     [2, 11, 11, 7000],
     [3, 10, 9, 4000],
-    [4, 9, 8, 2500],
+    [4, 9, 8, 2800],
+    [5, 8, 7, 2000],
   ];
   for (const [d3, maxP1, maxH0, budget] of schedule) {
     if (bestLen <= 15) break;
-    for (const v of views) dfsLeft(v.c, 0, d3, -1, v.axis, v.isInv, maxP1, maxH0, budget);
+    if (d3 === 5 && bestLen <= 17) break;
+    dfsLeft(0, d3, -1, maxP1, maxH0, budget);
   }
   return bestMoves;
 }
